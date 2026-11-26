@@ -1,14 +1,22 @@
 import torch
 from torch import nn
 
+from protopnet.activations import L2Activation
 from protopnet.datasets.fashionmnist import balanced_split_indices
+from protopnet.embedding import AddonLayers
 from protopnet.models.knn_protopnet import (
     PrototypeProfileKNN,
     classification_accuracy,
     profile_neighbor_votes,
+    prototype_profile,
     replace_learned_prototypes_with_neighbors,
 )
-from protopnet.prediction_heads import KNNPrototypePredictionHead
+from protopnet.prediction_heads import (
+    KNNPrototypePredictionHead,
+    LinearClassPrototypePredictionHead,
+)
+from protopnet.prototype_layers import PrototypeLayer
+from protopnet.prototypical_part_model import ProtoPNet
 
 
 def test_knn_head_votes_for_the_nearest_class():
@@ -162,6 +170,39 @@ def test_balanced_split_keeps_the_same_count_per_class():
     assert len(train_indices) == 30
     assert len(val_indices) == 10
     assert len(set(train_indices).intersection(val_indices)) == 0
+
+
+def test_prototype_profile_uses_a_real_protopnet():
+    # A 1x1 convolution keeps a spatial grid, so the profile can take the strongest patch.
+    backbone = nn.Conv2d(3, 4, kernel_size=1)
+    add_on_layers = AddonLayers(
+        num_prototypes=3, input_channels=4, num_addon_layers=0
+    )
+    prototype_layer = PrototypeLayer(
+        num_prototypes=3,
+        activation_function=L2Activation(),
+        latent_channels=4,
+    )
+    class_identity = torch.zeros(3, 2)
+    class_identity[0, 0] = 1
+    class_identity[1, 0] = 1
+    class_identity[2, 1] = 1
+    model = ProtoPNet(
+        backbone=backbone,
+        add_on_layers=add_on_layers,
+        activation=L2Activation(),
+        prototype_layer=prototype_layer,
+        prototype_prediction_head=LinearClassPrototypePredictionHead(class_identity),
+    )
+    images = torch.rand(2, 3, 8, 8)
+
+    output = model(images, return_prototype_layer_output_dict=True)
+    activations = output["prototype_activations"]
+    profile = prototype_profile(model, images)
+
+    assert activations.shape == (2, 3, 8, 8)
+    assert profile.shape == (2, 3)
+    assert torch.equal(profile, activations.flatten(start_dim=2).max(dim=-1).values)
 
 
 def test_profile_vote_uses_the_closer_prototype_profile():

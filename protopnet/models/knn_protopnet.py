@@ -190,8 +190,9 @@ def prototype_profile(model: nn.Module, images: torch.Tensor) -> torch.Tensor:
     """
     One similarity per learned prototype.
 
-    The paper defines this as the strongest match between a prototype and any
-    patch in the image. The learned prototypes stay in place.
+    ProtoKNN (Ukai et al., ICLR 2023, Section 2.1) defines this as the strongest
+    match between a prototype and any patch in the image. The learned prototypes
+    stay in place.
     """
     output = model(images, return_prototype_layer_output_dict=True)
     activations = output["prototype_activations"]
@@ -232,8 +233,9 @@ class PrototypeProfileKNN:
     """
     kNN over prototype profiles.
 
-    Fit stores one profile and one class id per training image. The prototype
-    tensors are not changed. Predict finds the k nearest stored profiles.
+    Fit stores one profile and one class id per training image, on the model
+    device. The prototype tensors are not changed. Predict finds the k nearest
+    stored profiles.
     """
 
     def __init__(self, k_neighbors: int = 5):
@@ -263,8 +265,8 @@ class PrototypeProfileKNN:
         if len(profiles) == 0:
             raise ValueError("The dataloader produced no training images.")
 
-        self.profiles = torch.cat(profiles, dim=0)
-        self.labels = torch.cat(labels, dim=0)
+        self.profiles = torch.cat(profiles, dim=0).to(device)
+        self.labels = torch.cat(labels, dim=0).to(device)
         self.num_classes = num_classes
         if self.labels.shape[0] != self.profiles.shape[0]:
             raise ValueError("Each prototype profile needs exactly one class id.")
@@ -276,8 +278,8 @@ class PrototypeProfileKNN:
         queries = prototype_profile(model, images)
         return profile_neighbor_votes(
             queries,
-            self.profiles.to(queries.device),
-            self.labels.to(queries.device),
+            self.profiles,
+            self.labels,
             k_neighbors=self.k_neighbors,
             num_classes=self.num_classes,
         )
