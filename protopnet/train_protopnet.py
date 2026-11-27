@@ -77,11 +77,11 @@ def _score_profile_knn(
 @click.option(
     "--profile-knn-k",
     type=int,
-    default=5,
+    default=0,
     help=(
         "After training, score the test set by a majority vote of this many "
         "nearest training profiles. The learned prototypes stay in place. "
-        "Use 0 to skip the vote."
+        "Use 0 to skip the vote. The default is 0."
     ),
 )
 def run(
@@ -113,7 +113,7 @@ def run(
     run_id=None,
     activation_function="l2",
     k_for_topk=1,
-    profile_knn_k=5,
+    profile_knn_k=0,
 ):
     """
     Train a Vanilla ProtoPNet.
@@ -132,7 +132,7 @@ def run(
     - fa_func: str - one of "serial", "l2", or "square" to indicate which type of fine annotation loss to use. if None, fine annotation is deactivated.
     - fa_coef: float - coefficient for fine annotation loss term
     - num_prototypes_per_class: int - number of prototypes to create for each class
-    - profile_knn_k: int - after training, score the test set with a vote of this many nearest training profiles. The learned prototypes stay in place. 0 skips the vote. Default 5.
+    - profile_knn_k: int - after training, score the test set with a vote of this many nearest training profiles. The learned prototypes stay in place. 0 skips the vote. Default 0. Pass 5 to score the ProtoKNN vote.
     - lr_multiplier: float - multiplier for learning rates. The base values are from protopnet's training.
     - class_specific: boolean - whether to bind prototypes to individual classes or allow them to be distributed unevenly based on training
     - dry_run: bool - Configure the training run, but do not execute it

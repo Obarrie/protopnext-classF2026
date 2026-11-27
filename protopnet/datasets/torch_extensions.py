@@ -492,6 +492,9 @@ class FilesystemSplitDataloaders:
                 test_dataset, **test_loader_config
             )
         else:
+            # Leave an explicit empty loader so callers can skip scoring.
+            # An unset attribute raises AttributeError before a None check runs.
+            self.test_loader = None
             logger.warning(
                 f"Test directory {test_dir} does not exist. Skipping test set."
             )
@@ -649,6 +652,8 @@ class NPSplitDataloaders:
             self.test_loader = torch.utils.data.DataLoader(
                 test_dataset, **test_loader_config
             )
+        else:
+            self.test_loader = None
 
 
 def train_dataloaders(

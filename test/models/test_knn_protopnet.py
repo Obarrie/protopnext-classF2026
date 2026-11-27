@@ -7,6 +7,7 @@ from protopnet.embedding import AddonLayers
 from protopnet.models.knn_protopnet import (
     PrototypeProfileKNN,
     classification_accuracy,
+    profile_neighbor_predictions,
     profile_neighbor_votes,
     prototype_profile,
     replace_learned_prototypes_with_neighbors,
@@ -236,6 +237,20 @@ def test_profile_vote_is_a_majority_of_the_neighbors():
 
     assert torch.allclose(votes, torch.tensor([[0.6, 0.4]]))
     assert int(votes.argmax(dim=1)) == 0
+
+
+def test_profile_tie_uses_the_nearest_neighbor():
+    # Two neighbors, one of each class. argmax would pick class 0.
+    # The closer profile is class 1, so the tie uses that label.
+    train_profiles = torch.tensor([[0.0, 1.0], [1.0, 0.0]])
+    train_labels = torch.tensor([1, 0])
+    query = torch.tensor([[0.1, 0.9]])
+
+    predicted = profile_neighbor_predictions(
+        query, train_profiles, train_labels, k_neighbors=2, num_classes=2
+    )
+
+    assert int(predicted) == 1
 
 
 class _ProfileModel(nn.Module):

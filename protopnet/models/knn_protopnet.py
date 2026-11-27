@@ -1,10 +1,16 @@
 """
-Replace a trained ProtoPNet's learned prototypes with one prototype per training image.
+Two kNN methods for a trained ProtoPNet.
 
-This is the kNN replacement step from Tang et al., Section 3.0.5: after the
-embedding has been trained, every training sample becomes a prototype and the
-linear class head is discarded. Prediction is then the vote implemented by
-KNNPrototypePredictionHead.
+ProtoKNN (Ukai et al., ICLR 2023) keeps the learned prototypes. Each image
+becomes a list of similarities to those prototypes, and the prediction is the
+majority label of the nearest training lists. train-protopnet scores the
+test set with that vote when --profile-knn-k is greater than 0. The default
+is 0, which skips the vote.
+
+The EEG replacement (Tang et al., MICCAI 2025, Section 3.0.5) is also in this
+file: KNNReplacePhase and replace_learned_prototypes_with_neighbors discard the
+learned prototypes and store one prototype per training image. train-protopnet
+does not call them.
 """
 
 from contextlib import contextmanager
@@ -200,6 +206,30 @@ def prototype_profile(model: nn.Module, images: torch.Tensor) -> torch.Tensor:
     return activations.flatten(start_dim=2).max(dim=-1).values
 
 
+def _nearest_training_labels(
+    query_profiles: torch.Tensor,
+    train_profiles: torch.Tensor,
+    train_labels: torch.Tensor,
+    k_neighbors: int,
+) -> torch.Tensor:
+    """
+    Labels of the k closest training profiles.
+
+    The first label in each row is the nearest neighbor. topk returns the
+    smallest distances first.
+    """
+    if k_neighbors < 1:
+        raise ValueError("k_neighbors must be at least 1.")
+    if train_profiles.shape[0] == 0:
+        raise ValueError("The profile index has no training images.")
+
+    # ||s_a - s_b||^2, the distance used by ProtoKNN.
+    distances = torch.cdist(query_profiles, train_profiles, p=2).square()
+    neighbor_k = min(k_neighbors, train_profiles.shape[0])
+    _, neighbor_indices = torch.topk(distances, neighbor_k, largest=False, dim=-1)
+    return train_labels[neighbor_indices]
+
+
 def profile_neighbor_votes(
     query_profiles: torch.Tensor,
     train_profiles: torch.Tensor,
@@ -211,22 +241,42 @@ def profile_neighbor_votes(
     Majority vote of the k training profiles closest in Euclidean distance.
 
     Returns the fraction of those neighbors in each class, shape
-    (batch, num_classes). The predicted class is the largest entry.
+    (batch, num_classes). A unique majority is the largest entry. A tie is
+    broken by the nearest neighbor, which is the first selected label.
     """
-    if k_neighbors < 1:
-        raise ValueError("k_neighbors must be at least 1.")
-    if train_profiles.shape[0] == 0:
-        raise ValueError("The profile index has no training images.")
-
-    # ||s_a - s_b||^2, the distance used by ProtoKNN.
-    distances = torch.cdist(query_profiles, train_profiles, p=2).square()
-    neighbor_k = min(k_neighbors, train_profiles.shape[0])
-    _, neighbor_indices = torch.topk(distances, neighbor_k, largest=False, dim=-1)
-    neighbor_labels = train_labels[neighbor_indices]
+    neighbor_labels = _nearest_training_labels(
+        query_profiles, train_profiles, train_labels, k_neighbors
+    )
     votes = F.one_hot(neighbor_labels, num_classes=num_classes).to(
         dtype=query_profiles.dtype
     )
     return votes.mean(dim=1)
+
+
+def profile_neighbor_predictions(
+    query_profiles: torch.Tensor,
+    train_profiles: torch.Tensor,
+    train_labels: torch.Tensor,
+    k_neighbors: int,
+    num_classes: int,
+) -> torch.Tensor:
+    """
+    Predicted class id for each query profile.
+
+    A class with a unique highest vote wins. When two or more classes share
+    that count, the nearest neighbor's label is used.
+    """
+    neighbor_labels = _nearest_training_labels(
+        query_profiles, train_profiles, train_labels, k_neighbors
+    )
+    votes = F.one_hot(neighbor_labels, num_classes=num_classes).to(
+        dtype=query_profiles.dtype
+    )
+    votes = votes.mean(dim=1)
+    predicted = votes.argmax(dim=-1)
+    top_value = votes.amax(dim=-1, keepdim=True)
+    tied = (votes == top_value).sum(dim=-1) > 1
+    return torch.where(tied, neighbor_labels[:, 0], predicted)
 
 
 class PrototypeProfileKNN:
@@ -288,6 +338,8 @@ class PrototypeProfileKNN:
     def accuracy(
         self, model: nn.Module, dataloader, device: torch.device
     ) -> Dict[str, float]:
+        if self.profiles is None or self.labels is None or self.num_classes is None:
+            raise RuntimeError("Call fit before predicting.")
         was_training = model.training
         model.eval()
         n_correct = 0
@@ -299,7 +351,14 @@ class PrototypeProfileKNN:
                 if not isinstance(target, torch.Tensor):
                     target = torch.tensor(target)
                 target = target.detach().to(device).view(-1).long()
-                predicted = self.votes(model, images).argmax(dim=-1)
+                queries = prototype_profile(model, images)
+                predicted = profile_neighbor_predictions(
+                    queries,
+                    self.profiles,
+                    self.labels,
+                    k_neighbors=self.k_neighbors,
+                    num_classes=self.num_classes,
+                )
                 n_correct += int((predicted == target).sum().item())
                 n_examples += int(target.shape[0])
         finally:

@@ -47,7 +47,7 @@ These steps were done on the URI Unity cluster. They are not part of the paper, 
 
 **File:** `protopnet/models/knn_protopnet.py`
 
-**What changed.** `KNNReplacePhase` and `replace_learned_prototypes_with_neighbors` were added. `train-protopnet` does not call them. A bird run still trains with the linear head, then scores the profile vote in Section 6. Calling this replacement after that training would delete the learned prototypes, so it is left unattached.
+**What changed.** `KNNReplacePhase` and `replace_learned_prototypes_with_neighbors` were added. `train-protopnet` does not call them. A bird run still trains with the linear head, then scores the profile vote in Section 6. Calling this replacement after that training would delete the learned prototypes, so it is left unattached. The module docstring at the top of this file names both methods and says that `train-protopnet` runs only the profile vote.
 
 **How this relates to the paper.** Section 3.0.5 runs after training. It throws away the learned prototypes, stores the embedding of every training sample as a prototype, and replaces the linear head with the kNN rule. `KNNReplacePhase.run_step` is that step. It reads each training image through `model.embed`, stacks those tensors into `prototype_tensors`, and installs `KNNPrototypePredictionHead` with those images' class ids. `k_neighbors` defaults to 10, the paper's `k`.
 
@@ -63,7 +63,7 @@ These steps were done on the URI Unity cluster. They are not part of the paper, 
 
 **File:** `test/models/test_knn_protopnet.py`
 
-**What changed.** Eleven tests were added. They do not read CUB-200, and they do not train a network. The first tests cover the EEG vote and the replacement, and they use small tensors. The last four cover the profile vote in Section 6: a tiny real ProtoPNet produces one score per prototype, the closer profile wins, five neighbors produce a majority, and fitting the vote does not change the learned prototypes.
+**What changed.** Twelve tests were added. They do not read CUB-200, and they do not train a network. The first tests cover the EEG vote and the replacement, and they use small tensors. The last five cover the profile vote in Section 6: a tiny real ProtoPNet produces one score per prototype, the closer profile wins, five neighbors produce a majority, a tie uses the nearest neighbor, and fitting the vote does not change the learned prototypes.
 
 **How this relates to the paper.** Section 3.0.5 says the prediction is the average label of the nearest training samples. On birds, that average is a class vote. The tests check the cases that define the vote:
 
@@ -80,11 +80,11 @@ These steps were done on the URI Unity cluster. They are not part of the paper, 
 
 **Files:** `protopnet/models/knn_protopnet.py`, `protopnet/train_protopnet.py`, `protopnet/run_knn_fashionmnist.py`
 
-**What changed.** `PrototypeProfileKNN` keeps the learned prototypes. `prototype_profile` reduces each image to one similarity per prototype, using the strongest patch. `profile_neighbor_votes` predicts by the majority class among the `k` training images whose profiles are closest in squared Euclidean distance. `train-protopnet` does this after the normal CUB training finishes and prints `Profile kNN test accuracy`. The default `k` is 5. `--profile-knn-k 0` skips the vote. The Fashion-MNIST script is a small local check of the same vote: 2 prototypes per class, 100 images per class, 15 epochs, batch size 32, and `k = 5`.
+**What changed.** `PrototypeProfileKNN` keeps the learned prototypes. `prototype_profile` reduces each image to one similarity per prototype, using the strongest patch. `profile_neighbor_votes` predicts by the majority class among the `k` training images whose profiles are closest in squared Euclidean distance. When two classes share that count, the nearest neighbor's label is used. `train-protopnet` can do this after the normal CUB training finishes and prints `Profile kNN test accuracy`. The default `k` is 0, which skips the vote. `--profile-knn-k 5` turns it on. The finished CUB run used `k = 5`. The Fashion-MNIST script is a small local check of the same vote and still defaults to `k = 5`: 2 prototypes per class, 100 images per class, 15 epochs, and batch size 32.
 
-`fit` reads the training images on the CPU, then moves the finished profile book and its labels onto the model device once. Scoring the test set uses that copy. It does not copy the book again on every test batch.
+`fit` reads the training images on the CPU, then moves the finished profile book and its labels onto the model device once. Scoring the test set uses that copy. It does not copy the book again on every test batch. If the dataset has no `test/` folder, the loader sets `test_loader` to `None` and the vote is skipped. An unset attribute would crash before that check.
 
-**How this relates to the papers.** The profile itself is ProtoKNN (Ukai et al., ICLR 2023, Section 2.1): one strongest similarity per learned prototype. The vote is Section 2.3: the majority label of the `k` nearest training profiles, using squared Euclidean distance. This is not the EEG replacement. ProtoKNN was measured on CUB-200. With ResNet-50, `k = 5` is their best reported setting at 87.2%. The EEG replacement remains in the file for the waveform method, and the image runner does not use it.
+**How this relates to the papers.** The profile itself is ProtoKNN (Ukai et al., ICLR 2023, Section 2.1): one strongest similarity per learned prototype. The vote is Section 2.3: the majority label of the `k` nearest training profiles, using squared Euclidean distance. Section 2.3 does not say what happens when two classes have the same count. A tie uses the nearest neighbor's label, so it does not fall through to the smallest class id. This is not the EEG replacement. ProtoKNN was measured on CUB-200. With ResNet-50, `k = 5` is their best reported setting at 87.2%. The EEG replacement remains in the file for the waveform method, and the image runner does not use it.
 
 **Why the learned prototypes stay.** On photos, a prototype is a part. Deleting those parts and storing a full feature map per training image is the EEG paper's answer to spike diversity. Profile kNN keeps the part explanation and compares short vectors instead of thousands of feature maps.
 
