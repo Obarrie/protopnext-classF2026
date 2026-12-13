@@ -78,6 +78,7 @@ from . import (  # noqa: E402
     pacmap,
     train_deformable,
     train_protopnet,
+    train_protopnet_knn_vote,
     train_prototree,
     train_support_trivial,
     train_tesnet,
@@ -87,6 +88,7 @@ from .datasets import cli as datasets_cli  # noqa: E402
 
 # Add each module's commands to the main CLI
 cli.add_command(train_protopnet.run)
+cli.add_command(train_protopnet_knn_vote.run)
 cli.add_command(train_deformable.run)
 cli.add_command(train_tesnet.run)
 cli.add_command(train_prototree.run)

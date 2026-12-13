@@ -4,7 +4,7 @@ This note records each change made while adding a k-nearest-neighbor version of 
 
 The paper’s prediction rule is in Section 3.0.5. After a ProtoPNet has been trained, every training sample becomes a prototype. The prediction for a new sample is the average label of its `k` nearest training samples. In the paper, `k = 10`.
 
-Two prediction methods are in the code. Section 4 is the EEG replacement: after training, every training image becomes a prototype. Section 6 is the image method that `train-protopnet` actually runs: the learned prototypes stay, and the test score is a vote of the nearest training profiles. The sections in between record setup that is not part of either paper, and why it was still required.
+Two prediction methods are in the code. Section 4 is the EEG replacement: after training, every training image becomes a prototype. Section 6 is the image method that `train-protopnet-knn-vote` runs: the learned prototypes stay, and the test score is a vote of the nearest training profiles. `train-protopnet` itself does not score that vote. The sections in between record setup that is not part of either paper, and why it was still required.
 
 ## 1. `KNNPrototypePredictionHead`
 
@@ -47,7 +47,7 @@ These steps were done on the URI Unity cluster. They are not part of the paper, 
 
 **File:** `protopnet/models/knn_protopnet.py`
 
-**What changed.** `KNNReplacePhase` and `replace_learned_prototypes_with_neighbors` were added. `train-protopnet` does not call them. A bird run still trains with the linear head, then scores the profile vote in Section 6. Calling this replacement after that training would delete the learned prototypes, so it is left unattached. The module docstring at the top of this file names both methods and says that `train-protopnet` runs only the profile vote.
+**What changed.** `KNNReplacePhase` and `replace_learned_prototypes_with_neighbors` were added. Neither `train-protopnet` nor `train-protopnet-knn-vote` calls them. A bird run still trains with the linear head, then `train-protopnet-knn-vote` scores the profile vote in Section 6. Calling this replacement after that training would delete the learned prototypes, so it is left unattached. The module docstring at the top of this file names both methods and says that only the profile-vote command scores the profile vote.
 
 **How this relates to the paper.** Section 3.0.5 runs after training. It throws away the learned prototypes, stores the embedding of every training sample as a prototype, and replaces the linear head with the kNN rule. `KNNReplacePhase.run_step` is that step. It reads each training image through `model.embed`, stacks those tensors into `prototype_tensors`, and installs `KNNPrototypePredictionHead` with those images' class ids. `k_neighbors` defaults to 10, the paper's `k`.
 
@@ -57,7 +57,7 @@ These steps were done on the URI Unity cluster. They are not part of the paper, 
 
 **Why the old prototype metadata is cleared.** Metadata from the learned prototypes describes patches chosen during projection. Those patches are gone. The new list only marks each row as a training sample. The class id used for the vote lives on the kNN head.
 
-**What this phase does not do.** It is not attached to `train-protopnet`. The Unity bird run scores the profile vote instead, because that vote keeps the learned prototypes. The paper's EEG similarity, channel weights, and soft 0-to-1 labels are still not used. Losses that assume a linear class-connection layer, including the L1 penalty on that layer, do not apply after this swap. The paper does not keep training those terms either.
+**What this phase does not do.** It is not attached to either training command. The Unity bird run scores the profile vote instead, because that vote keeps the learned prototypes. The paper's EEG similarity, channel weights, and soft 0-to-1 labels are still not used. Losses that assume a linear class-connection layer, including the L1 penalty on that layer, do not apply after this swap. The paper does not keep training those terms either.
 
 ## 5. Pytest for the vote
 
@@ -78,9 +78,9 @@ These steps were done on the URI Unity cluster. They are not part of the paper, 
 
 ## 6. Profile kNN for images
 
-**Files:** `protopnet/models/knn_protopnet.py`, `protopnet/train_protopnet.py`, `protopnet/run_knn_fashionmnist.py`
+**Files:** `protopnet/models/knn_protopnet.py`, `protopnet/train_protopnet_knn_vote.py`, `protopnet/datasets/fashionmnist.py`
 
-**What changed.** `PrototypeProfileKNN` keeps the learned prototypes. `prototype_profile` reduces each image to one similarity per prototype, using the strongest patch. `profile_neighbor_votes` predicts by the majority class among the `k` training images whose profiles are closest in squared Euclidean distance. When two classes share that count, the nearest neighbor's label is used. `train-protopnet` can do this after the normal CUB training finishes and prints `Profile kNN test accuracy`. The default `k` is 0, which skips the vote. `--profile-knn-k 5` turns it on. The finished CUB run used `k = 5`. The Fashion-MNIST script is a small local check of the same vote and still defaults to `k = 5`: 2 prototypes per class, 100 images per class, 15 epochs, and batch size 32.
+**What changed.** `PrototypeProfileKNN` keeps the learned prototypes. `prototype_profile` reduces each image to one similarity per prototype, using the strongest patch. `profile_neighbor_votes` predicts by the majority class among the `k` training images whose profiles are closest in squared Euclidean distance. When two classes share that count, the nearest neighbor's label is used. `train-protopnet-knn-vote` trains with the same schedule as `train-protopnet`, then prints `Profile kNN test accuracy`. The default `k` is 5. `--profile-knn-k 0` skips the vote. `train-protopnet` does not take that flag. The finished CUB run used `k = 5` on the earlier shared command, before the vote moved to its own command. Fashion-MNIST is a dataset module, so the same command trains it with `--dataset fashionmnist`.
 
 `fit` reads the training images on the CPU, then moves the finished profile book and its labels onto the model device once. Scoring the test set uses that copy. It does not copy the book again on every test batch. If the dataset has no `test/` folder, the loader sets `test_loader` to `None` and the vote is skipped. An unset attribute would crash before that check.
 
@@ -88,4 +88,4 @@ These steps were done on the URI Unity cluster. They are not part of the paper, 
 
 **Why the learned prototypes stay.** On photos, a prototype is a part. Deleting those parts and storing a full feature map per training image is the EEG paper's answer to spike diversity. Profile kNN keeps the part explanation and compares short vectors instead of thousands of feature maps.
 
-**What this does not include.** The ICLR training losses (metric-learning classification, affiliation cluster loss, and proxy-anchor auxiliary loss) are not implemented. `train-protopnet` still uses this repository's ProtoPNet losses, and the Fashion-MNIST script trains with cross-entropy only. The 87.2% CUB figure comes from those ICLR losses plus this vote, so neither run reproduces that number.
+**What this does not include.** The ICLR training losses (metric-learning classification, affiliation cluster loss, and proxy-anchor auxiliary loss) are not implemented. `train-protopnet-knn-vote` still uses this repository's ProtoPNet losses, including when the dataset is Fashion-MNIST. The 87.2% CUB figure comes from those ICLR losses plus this vote, so this run does not reproduce that number.

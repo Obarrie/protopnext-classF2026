@@ -3,14 +3,15 @@ Two kNN methods for a trained ProtoPNet.
 
 ProtoKNN (Ukai et al., ICLR 2023) keeps the learned prototypes. Each image
 becomes a list of similarities to those prototypes, and the prediction is the
-majority label of the nearest training lists. train-protopnet scores the
-test set with that vote when --profile-knn-k is greater than 0. The default
-is 0, which skips the vote.
+majority label of the nearest training lists. train-protopnet-knn-vote
+trains a ProtoPNet and then scores the test set with that vote. The default
+k is 5. Pass --profile-knn-k 0 to train without the vote. train-protopnet
+does not score it.
 
 The EEG replacement (Tang et al., MICCAI 2025, Section 3.0.5) is also in this
 file: KNNReplacePhase and replace_learned_prototypes_with_neighbors discard the
-learned prototypes and store one prototype per training image. train-protopnet
-does not call them.
+learned prototypes and store one prototype per training image. Neither training
+command calls them.
 """
 
 from contextlib import contextmanager
